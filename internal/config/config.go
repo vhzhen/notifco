@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/vhzhen/notifco/internal/source"
 )
 
 // Config is the fully resolved runtime configuration.
@@ -42,6 +44,11 @@ type Config struct {
 	// objects. Ignored (always off) with the mock source, so CI and local runs
 	// never touch the site.
 	ScheduleNotes bool
+
+	// DefaultTerm, when set, pins the term users get before they pick one with
+	// /term (e.g. "1271" or "W27"). Empty means the newest published term.
+	// Ignored, with a warning, while that term is not published.
+	DefaultTerm string
 
 	// Poller
 	PollInterval time.Duration
@@ -126,6 +133,13 @@ func Load(role string) (*Config, error) {
 	if c.ScheduleNotes, err = envBool("NOTIFCO_SCHEDULE_NOTES", true); err != nil {
 		return nil, err
 	}
+	if v := strings.TrimSpace(os.Getenv("NOTIFCO_DEFAULT_TERM")); v != "" {
+		t, ok := source.ParseTerm(v)
+		if !ok {
+			return nil, fmt.Errorf("NOTIFCO_DEFAULT_TERM: %q is not a term (try 1271 or W27)", v)
+		}
+		c.DefaultTerm = string(t)
+	}
 
 	// Choosing the source: an explicit NOTIFCO_SOURCE wins. Otherwise infer from
 	// whether a key is present, so the repo runs out of the box with no setup.
@@ -189,10 +203,17 @@ func (c *Config) validate(role string) error {
 // Redacted returns a loggable summary with no secrets in it.
 func (c *Config) Redacted() string {
 	return fmt.Sprintf(
-		"source=%s key=%s poll=%s hot=%s workers=%d/%d rate=%d/min cooldown=%s attempts=%d schedule_notes=%v",
+		"source=%s key=%s poll=%s hot=%s workers=%d/%d rate=%d/min cooldown=%s attempts=%d schedule_notes=%v default_term=%s",
 		c.Source, present(c.UWAPIKey), c.PollInterval, c.HotInterval,
-		c.PollWorkers, c.NotifyWorkers, c.RateLimit, c.Cooldown, c.MaxAttempts, c.UseScheduleNotes(),
+		c.PollWorkers, c.NotifyWorkers, c.RateLimit, c.Cooldown, c.MaxAttempts, c.UseScheduleNotes(), defaultTermLabel(c.DefaultTerm),
 	)
+}
+
+func defaultTermLabel(t string) string {
+	if t == "" {
+		return "newest"
+	}
+	return t
 }
 
 func present(s string) string {

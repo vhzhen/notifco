@@ -248,7 +248,7 @@ func testBot(n NoteProvider) *Bot {
 func TestAttachReservesMatchesByClassNumber(t *testing.T) {
 	b := testBot(&fakeNotes{notes: map[int][]string{6003: {"Year 1 students"}, 6549: {"A", "B"}}})
 	in := realCS341()
-	out, unavailable := b.attachReserves(context.Background(), "cs341", in, time.Second)
+	out, unavailable := b.attachReserves(context.Background(), "1269", "cs341", in, time.Second)
 
 	if unavailable {
 		t.Fatal("reported unavailable on success")
@@ -279,7 +279,7 @@ func TestAttachReservesMatchesByClassNumber(t *testing.T) {
 func TestNoProviderMeansNoNoticeAndNoChange(t *testing.T) {
 	b := testBot(nil)
 	in := realCS341()
-	out, unavailable := b.attachReserves(context.Background(), "cs341", in, time.Second)
+	out, unavailable := b.attachReserves(context.Background(), "1269", "cs341", in, time.Second)
 	if unavailable {
 		t.Error("with notes switched off there is nothing to apologise for")
 	}
@@ -301,7 +301,7 @@ func TestProviderFailureNeverBreaksSearch(t *testing.T) {
 		b := testBot(f)
 		in := realCS341()
 		start := time.Now()
-		out, unavailable := b.attachReserves(context.Background(), "cs341", in, 100*time.Millisecond)
+		out, unavailable := b.attachReserves(context.Background(), "1269", "cs341", in, 100*time.Millisecond)
 		if time.Since(start) > time.Second {
 			t.Errorf("%s: took %s despite a 100ms budget", name, time.Since(start))
 		}
@@ -335,7 +335,7 @@ func TestPagerWaitsLessThanSearchAndBothFitDiscordsDeadline(t *testing.T) {
 
 func TestRenderedSearchIncludesNotesEndToEnd(t *testing.T) {
 	b := testBot(&fakeNotes{notes: map[int][]string{6003: {"1A AFM students", "Year 1 students"}}})
-	secs, unavailable := b.attachReserves(context.Background(), "cs341", realCS341(), time.Second)
+	secs, unavailable := b.attachReserves(context.Background(), "1269", "cs341", realCS341(), time.Second)
 	d := searchViewWith("cs341", "Fall 2026", secs, 0, viewOptions{NotesUnavailable: unavailable}).embed.Description
 
 	lines := strings.Split(d, "\n")

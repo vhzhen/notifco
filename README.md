@@ -18,7 +18,10 @@ Then, in any channel:
 /watchlist                  what you're watching
 /unwatch MATH 135           stop
 /unwatchall                 stop watching everything
+/term W27                   switch which term you search and watch in
 ```
+
+**Terms.** `/search`, `/watch` and `/unwatch` work in one term at a time. By default that's the newest term UW has published a schedule for, so right after next term's schedule comes out you're already looking at it. Run `/term` to see which terms are open and `/term F26` (or `Fall 2026`, `1269`) to switch; `/term default` goes back. Your `/watchlist` and alerts always cover every term.
 
 Each section shows its fill, its 4-digit class number (the one you enter on Quest) and, indented underneath, when it meets. Courses with more than 20 sections get **Previous / Next** buttons (MATH 135 has 25):
 
@@ -81,7 +84,7 @@ Seat counts, times and course titles come from the public [UW Open Data API v3](
 
 Silence is not permission. If UW objects to this, disable it and open an issue.
 
-**Nothing behind a login is touched**: no Quest scraping, no credentials, no SourceAPI. The only thing stored about you is your Discord user ID and the sections you chose to watch. `/unwatch` removes the subscription and cancels any undelivered alert; `/unwatchall` does that for every section you watch. Reserve notes are never stored.
+**Nothing behind a login is touched**: no Quest scraping, no credentials, no SourceAPI. The only thing stored about you is your Discord user ID, the sections you chose to watch, and the term you picked with `/term`. `/unwatch` removes the subscription and cancels any undelivered alert; `/unwatchall` does that for every section you watch. Reserve notes are never stored.
 
 UWFlow is MIT licensed and was read as a reference only; no code, SQL, or templates were copied.
 

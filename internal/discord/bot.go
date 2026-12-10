@@ -56,7 +56,10 @@ type Options struct {
 	// Notes supplies reserve notes. May be nil.
 	Notes  NoteProvider
 	Logger *slog.Logger
-	// Term is the term commands operate on.
+	// Terms supplies the published terms and the default. When nil, Term is
+	// the only term and the default.
+	Terms TermCatalog
+	// Term is the fallback term when Terms is nil or has nothing yet.
 	Term source.TermCode
 }
 
@@ -164,6 +167,7 @@ func commands() []*discordgo.ApplicationCommand {
 			Name:        "watchlist",
 			Description: "Show the sections you are watching",
 		},
+		termCommand(),
 	}
 }
 
@@ -287,7 +291,7 @@ func (b *Bot) handleCommand(ctx context.Context, s *discordgo.Session, i *discor
 	v, err := b.safely(data.Name, func() (view, error) {
 		switch data.Name {
 		case "search":
-			return b.cmdSearch(ctx, data)
+			return b.cmdSearch(ctx, i, data)
 		case "watch":
 			return b.cmdWatch(ctx, i, data)
 		case "unwatch":
@@ -296,6 +300,8 @@ func (b *Bot) handleCommand(ctx context.Context, s *discordgo.Session, i *discor
 			return b.cmdUnwatchAll(ctx, i)
 		case "watchlist":
 			return b.cmdWatchlist(ctx, i)
+		case "term":
+			return b.cmdTerm(ctx, i, data)
 		default:
 			return noticeView(colorWarn, "Unknown command", "I don't know that one."), nil
 		}
@@ -338,7 +344,13 @@ func (b *Bot) handleComponent(ctx context.Context, s *discordgo.Session, i *disc
 	v, err := b.safely("pager:"+kind, func() (view, error) {
 		switch kind {
 		case "s":
-			return b.searchPage(ctx, key, page, notesWaitPager)
+			// Keys are "term:course". A bare course is from a message sent
+			// before terms were selectable: use the clicker's term.
+			term, code, found := strings.Cut(key, ":")
+			if !found {
+				code, term = key, string(b.userTerm(ctx, interactionUserID(i)))
+			}
+			return b.searchPage(ctx, source.TermCode(term), code, page, notesWaitPager)
 		case "w":
 			return b.watchlistPage(ctx, interactionUserID(i), page)
 		default:
@@ -376,8 +388,11 @@ func optString(opts []*discordgo.ApplicationCommandInteractionDataOption, name s
 
 // --- /search ----------------------------------------------------------------
 
-func (b *Bot) cmdSearch(ctx context.Context, data discordgo.ApplicationCommandInteractionData) (view, error) {
+func (b *Bot) cmdSearch(
+	ctx context.Context, i *discordgo.InteractionCreate, data discordgo.ApplicationCommandInteractionData,
+) (view, error) {
 	query := optString(data.Options, "code")
+	term := b.userTerm(ctx, interactionUserID(i))
 	if strings.TrimSpace(query) == "" {
 		return noticeView(colorWarn, "What should I search for?",
 			"Give me a course code, e.g. `/search CS 341`."), nil
@@ -386,45 +401,45 @@ func (b *Bot) cmdSearch(ctx context.Context, data discordgo.ApplicationCommandIn
 	// If the query looks like a full course code, fetch it on demand so search
 	// works even for a course nobody has watched yet.
 	if _, _, err := source.SplitCourseCode(query); err == nil && b.opts.Ensurer != nil {
-		if _, err := b.opts.Ensurer.EnsureCourse(ctx, b.opts.Term, query); err != nil {
+		if _, err := b.opts.Ensurer.EnsureCourse(ctx, term, query); err != nil {
 			b.log.Warn("ensure course failed", "query", query, "err", err)
 		}
 	}
 
 	code := source.NormalizeCourseCode(query)
-	if v, err := b.searchPage(ctx, code, 0, notesWaitSearch); err != nil {
+	if v, err := b.searchPage(ctx, term, code, 0, notesWaitSearch); err != nil {
 		return view{}, err
 	} else if v.embed != nil {
 		return v, nil
 	}
 
-	hits, err := b.opts.Store.SearchCourses(ctx, string(b.opts.Term), query, 10)
+	hits, err := b.opts.Store.SearchCourses(ctx, string(term), query, 10)
 	if err != nil {
 		return view{}, err
 	}
 	if len(hits) == 0 {
 		return noticeView(colorWarn, "No course found",
-			fmt.Sprintf("Nothing matched “%s” for %s.\n\nCheck the code, e.g. `/search MATH 135`.",
-				truncateRunes(query, 60), b.termName(ctx, b.opts.Term))), nil
+			fmt.Sprintf("Nothing matched “%s” for %s.\n\nCheck the code, e.g. `/search MATH 135`, or switch terms with `/term`.",
+				truncateRunes(query, 60), b.termName(ctx, term))), nil
 	}
-	return matchesView(query, b.termName(ctx, b.opts.Term), hits), nil
+	return matchesView(query, b.termName(ctx, term), hits), nil
 }
 
 // searchPage renders one page of a course's sections. It returns a zero view
 // (nil embed) when the course has no sections, so callers can fall back to a
 // text search. wait bounds how long to wait for reserve notes.
-func (b *Bot) searchPage(ctx context.Context, code string, page int, wait time.Duration) (view, error) {
+func (b *Bot) searchPage(ctx context.Context, term source.TermCode, code string, page int, wait time.Duration) (view, error) {
 	code = source.NormalizeCourseCode(code)
-	sections, err := b.opts.Store.SectionsByCourse(ctx, string(b.opts.Term), code)
+	sections, err := b.opts.Store.SectionsByCourse(ctx, string(term), code)
 	if err != nil {
 		return view{}, err
 	}
 	if len(sections) == 0 {
 		return view{}, nil
 	}
-	sections, notesUnavailable := b.attachReserves(ctx, code, sections, wait)
-	return searchViewWith(code, b.termName(ctx, b.opts.Term), sections, page,
-		viewOptions{NotesUnavailable: notesUnavailable}), nil
+	sections, notesUnavailable := b.attachReserves(ctx, term, code, sections, wait)
+	return searchViewWith(code, b.termName(ctx, term), sections, page,
+		viewOptions{NotesUnavailable: notesUnavailable, Term: string(term)}), nil
 }
 
 // attachReserves fills in each section's Reserves from the notes provider.
@@ -433,7 +448,7 @@ func (b *Bot) searchPage(ctx context.Context, code string, page int, wait time.D
 // leaves the sections as they were. The returned flag is true only when notes
 // were wanted and could not be had, so the embed can say so instead of looking
 // like the course has no reserves.
-func (b *Bot) attachReserves(ctx context.Context, code string, sections []store.Section, wait time.Duration) ([]store.Section, bool) {
+func (b *Bot) attachReserves(ctx context.Context, term source.TermCode, code string, sections []store.Section, wait time.Duration) ([]store.Section, bool) {
 	if b.opts.Notes == nil {
 		return sections, false
 	}
@@ -444,7 +459,7 @@ func (b *Bot) attachReserves(ctx context.Context, code string, sections []store.
 	nctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 
-	notes, err := b.opts.Notes.Reserves(nctx, b.opts.Term, subject, catalog)
+	notes, err := b.opts.Notes.Reserves(nctx, term, subject, catalog)
 	if err != nil {
 		b.log.Debug("reserve notes unavailable", "course", code, "err", err)
 		return sections, true
@@ -470,22 +485,24 @@ func (b *Bot) cmdWatch(
 			fmt.Sprintf("“%s” isn't a course code. Try `CS 341`.", truncateRunes(code, 60))), nil
 	}
 
+	term := b.userTerm(ctx, interactionUserID(i))
+
 	// Fetch on demand so a brand-new course can be watched.
 	if b.opts.Ensurer != nil {
-		if _, err := b.opts.Ensurer.EnsureCourse(ctx, b.opts.Term, code); err != nil {
+		if _, err := b.opts.Ensurer.EnsureCourse(ctx, term, code); err != nil {
 			b.log.Warn("ensure course failed", "code", code, "err", err)
 		}
 	}
 
 	norm := source.NormalizeCourseCode(code)
-	termName := b.termName(ctx, b.opts.Term)
-	sections, err := b.opts.Store.SectionsByCourse(ctx, string(b.opts.Term), norm)
+	termName := b.termName(ctx, term)
+	sections, err := b.opts.Store.SectionsByCourse(ctx, string(term), norm)
 	if err != nil {
 		return view{}, err
 	}
 	if len(sections) == 0 {
 		return noticeView(colorWarn, "No sections found",
-			fmt.Sprintf("`%s` has no scheduled sections in %s.", courseLabel(norm), termName)), nil
+			fmt.Sprintf("`%s` has no scheduled sections in %s. Switch terms with `/term`.", courseLabel(norm), termName)), nil
 	}
 
 	userID, err := b.opts.Store.UpsertUser(ctx, interactionUserID(i))
@@ -502,7 +519,7 @@ func (b *Bot) cmdWatch(
 	// No section given: watch all of them.
 	targets := sections
 	if strings.TrimSpace(sectionInput) != "" {
-		sec, err := b.opts.Store.FindSection(ctx, string(b.opts.Term), norm, sectionInput)
+		sec, err := b.opts.Store.FindSection(ctx, string(term), norm, sectionInput)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return noticeView(colorWarn, "No such section",
@@ -551,26 +568,29 @@ func (b *Bot) cmdUnwatch(
 	if err != nil {
 		return view{}, err
 	}
+	term := b.userTerm(ctx, interactionUserID(i))
+	termName := b.termName(ctx, term)
 
 	if strings.TrimSpace(sectionInput) == "" {
-		n, err := b.opts.Store.UnsubscribeCourse(ctx, userID, string(b.opts.Term), norm)
+		n, err := b.opts.Store.UnsubscribeCourse(ctx, userID, string(term), norm)
 		if err != nil {
 			return view{}, err
 		}
 		if n == 0 {
 			return noticeView(colorWarn, "Nothing to remove",
-				fmt.Sprintf("You weren't watching any section of `%s`.", label)), nil
+				fmt.Sprintf("You weren't watching any section of `%s` in %s. "+
+					"`/unwatch` acts on the term picked with `/term`.", label, termName)), nil
 		}
 		return noticeView(colorNeutral, "🛑 Stopped watching "+label,
 			fmt.Sprintf("Removed **%s** of `%s`. Any alert not yet sent has been cancelled.",
 				plural(int(n), "section"), label)), nil
 	}
 
-	sec, err := b.opts.Store.FindSection(ctx, string(b.opts.Term), norm, sectionInput)
+	sec, err := b.opts.Store.FindSection(ctx, string(term), norm, sectionInput)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return noticeView(colorWarn, "No such section",
-				fmt.Sprintf("`%s` has no section “%s”.", label, truncateRunes(sectionInput, 40))), nil
+				fmt.Sprintf("`%s` has no section “%s” in %s.", label, truncateRunes(sectionInput, 40), termName)), nil
 		}
 		return view{}, err
 	}
@@ -580,7 +600,7 @@ func (b *Bot) cmdUnwatch(
 	}
 	if !ok {
 		return noticeView(colorWarn, "Nothing to remove",
-			fmt.Sprintf("You weren't watching `%s` `%s`.", label, sec.SectionName)), nil
+			fmt.Sprintf("You weren't watching `%s` `%s` in %s.", label, sec.SectionName, termName)), nil
 	}
 	return noticeView(colorNeutral, "🛑 Stopped watching "+label,
 		fmt.Sprintf("Removed `%s`. Any alert not yet sent has been cancelled.", sec.SectionName)), nil
@@ -647,9 +667,12 @@ func (b *Bot) handleAutocomplete(ctx context.Context, s *discordgo.Session, i *d
 		}
 	}
 
-	switch focused {
-	case "code":
-		if hits, err := b.opts.Store.SearchCourses(ctx, string(b.opts.Term), codeVal, 25); err == nil {
+	switch {
+	case data.Name == "term":
+		choices = termChoices(b.availableTerms(ctx), b.defaultTerm(), optString(data.Options, "term"))
+	case focused == "code":
+		term := b.userTerm(ctx, interactionUserID(i))
+		if hits, err := b.opts.Store.SearchCourses(ctx, string(term), codeVal, 25); err == nil {
 			for _, h := range hits {
 				label := courseLabel(h.CourseCode)
 				if h.CourseTitle != "" {
@@ -663,9 +686,10 @@ func (b *Bot) handleAutocomplete(ctx context.Context, s *discordgo.Session, i *d
 				})
 			}
 		}
-	case "section":
+	case focused == "section":
+		term := b.userTerm(ctx, interactionUserID(i))
 		norm := source.NormalizeCourseCode(codeVal)
-		if sections, err := b.opts.Store.SectionsByCourse(ctx, string(b.opts.Term), norm); err == nil {
+		if sections, err := b.opts.Store.SectionsByCourse(ctx, string(term), norm); err == nil {
 			for _, sec := range sortSections(sections) {
 				choices = append(choices, &discordgo.ApplicationCommandOptionChoice{
 					Name:  truncateRunes(fmt.Sprintf("%s (%d/%d)", sec.SectionName, sec.Enrolled, sec.Capacity), maxChoiceName),

@@ -40,6 +40,10 @@ type Source struct {
 	// failNext, when > 0, makes the next N CourseSections calls fail. Used to
 	// prove the poller and notifier survive upstream errors.
 	failNext int
+
+	// published is the set of terms whose schedule is out, mirroring the real
+	// API where ClassSchedules/{term} 404s for an unpublished term.
+	published map[source.TermCode]bool
 }
 
 type scriptStep struct {
@@ -53,6 +57,9 @@ func New() (*Source, error) {
 		sections: make(map[string][]source.SectionState),
 		script:   make(map[string][]scriptStep),
 		calls:    make(map[string]int),
+		// The current term and the next, as the real API looked when this
+		// was written (Fall 2026 current, Winter 2027 published).
+		published: map[source.TermCode]bool{"1269": true, "1271": true},
 	}
 
 	// Catalog slice: 40 real CS/MATH/STAT/ECE courses.
@@ -228,10 +235,25 @@ func (s *Source) TermName(_ context.Context, term source.TermCode) (string, erro
 	return source.FallbackTermName(term), nil
 }
 
-func (s *Source) ScheduledCourseIDs(context.Context, source.TermCode) ([]string, error) {
+// ScheduledCourseIDs returns the fixture ids for a published term and an
+// error for any other, as the real endpoint 404s.
+func (s *Source) ScheduledCourseIDs(_ context.Context, term source.TermCode) ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	if !s.published[term] {
+		return nil, fmt.Errorf("mock: no schedule published for term %s", term)
+	}
 	return append([]string(nil), s.ids...), nil
+}
+
+// SetPublished replaces the set of terms with a published schedule.
+func (s *Source) SetPublished(terms ...source.TermCode) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.published = make(map[source.TermCode]bool, len(terms))
+	for _, t := range terms {
+		s.published[t] = true
+	}
 }
 
 func (s *Source) CourseSections(

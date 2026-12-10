@@ -36,7 +36,13 @@ import (
 	"github.com/vhzhen/notifco/internal/source/schedpage"
 	"github.com/vhzhen/notifco/internal/source/uwapi"
 	"github.com/vhzhen/notifco/internal/store"
+	"github.com/vhzhen/notifco/internal/terms"
 )
+
+// termRefreshInterval is how often the bot re-checks which terms UW has
+// published. A new term appears a few times a year without notice; checking
+// every few hours costs a handful of small requests.
+const termRefreshInterval = 6 * time.Hour
 
 func main() {
 	role := "all"
@@ -134,6 +140,7 @@ func run(role string) error {
 	// still enqueues; the rows simply wait for a bot process to drain them.
 	var transport notifier.Transport = noopTransport{log: log}
 	var bot *discord.Bot
+	var termRes *terms.Resolver
 
 	notif := notifier.New(notifier.Options{
 		Store:       st,
@@ -183,6 +190,15 @@ func run(role string) error {
 		} else {
 			log.Info("reserve notes disabled")
 		}
+		// Published terms for /term. Resolved before the bot starts so the
+		// very first /search already lands on the right default.
+		termRes = terms.New(src, terms.Options{
+			Pinned: source.TermCode(cfg.DefaultTerm),
+			Logger: log,
+		})
+		if _, err := termRes.Refresh(ctx); err != nil {
+			return fmt.Errorf("resolve published terms: %w", err)
+		}
 		bot, err = discord.New(discord.Options{
 			Token:   cfg.DiscordToken,
 			AppID:   cfg.DiscordAppID,
@@ -193,6 +209,7 @@ func run(role string) error {
 			Notes:   notes,
 			Logger:  log,
 			Term:    term,
+			Terms:   termRes,
 		})
 		if err != nil {
 			return err
@@ -230,11 +247,18 @@ func run(role string) error {
 		time.Sleep(2 * time.Second)
 		notif.SetTransport(discord.NewTransport(bot.Session(), st, src, log))
 
-		// Seed the catalog so /search works immediately.
-		go func() {
-			if err := pol.SeedCatalog(ctx, term); err != nil {
-				log.Warn("catalog seed failed", "err", err)
+		// Seed every published term's catalog so /search works immediately,
+		// then keep checking for newly published terms and seed those too.
+		seed := func(ctx context.Context, t source.TermCode) {
+			if err := pol.SeedCatalog(ctx, t); err != nil {
+				log.Warn("catalog seed failed", "term", t, "err", err)
 			}
+		}
+		go func() {
+			for _, t := range termRes.Available() {
+				seed(ctx, t.Code)
+			}
+			termRes.Run(ctx, termRefreshInterval, seed)
 		}()
 	}
 

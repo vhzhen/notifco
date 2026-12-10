@@ -200,3 +200,33 @@ func TestScheduleNotesRejectsGarbage(t *testing.T) {
 		t.Fatal("a non-boolean value should be an error, not silently treated as on or off")
 	}
 }
+
+func TestDefaultTerm(t *testing.T) {
+	t.Setenv("UW_API_KEY", "")
+	t.Setenv("NOTIFCO_SOURCE", "")
+
+	t.Setenv("NOTIFCO_DEFAULT_TERM", "")
+	c, err := Load("poller")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.DefaultTerm != "" {
+		t.Errorf("unset DefaultTerm = %q, want empty (newest published)", c.DefaultTerm)
+	}
+
+	for _, v := range []string{"W27", "1271", "Winter 2027"} {
+		t.Setenv("NOTIFCO_DEFAULT_TERM", v)
+		c, err := Load("poller")
+		if err != nil {
+			t.Fatalf("%q: %v", v, err)
+		}
+		if c.DefaultTerm != "1271" {
+			t.Errorf("%q: DefaultTerm = %q, want 1271", v, c.DefaultTerm)
+		}
+	}
+
+	t.Setenv("NOTIFCO_DEFAULT_TERM", "next")
+	if _, err := Load("poller"); err == nil || !strings.Contains(err.Error(), "NOTIFCO_DEFAULT_TERM") {
+		t.Errorf("bad term accepted: %v", err)
+	}
+}

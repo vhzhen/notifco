@@ -114,6 +114,31 @@ RETURNING id`
 	return id, nil
 }
 
+// SelectedTerm returns the term a Discord user picked with /term, or "" if
+// they never picked one (or are unknown). It does not create the user.
+func (s *Store) SelectedTerm(ctx context.Context, discordUserID string) (string, error) {
+	const q = `SELECT COALESCE(selected_term, '') FROM users WHERE discord_user_id = $1`
+	var term string
+	err := s.pool.QueryRow(ctx, q, discordUserID).Scan(&term)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("store: selected term: %w", err)
+	}
+	return term, nil
+}
+
+// SetSelectedTerm records a user's /term choice. An empty term clears it, so
+// the user follows the default again.
+func (s *Store) SetSelectedTerm(ctx context.Context, userID int64, term string) error {
+	const q = `UPDATE users SET selected_term = NULLIF($2, '') WHERE id = $1`
+	if _, err := s.pool.Exec(ctx, q, userID, term); err != nil {
+		return fmt.Errorf("store: set selected term: %w", err)
+	}
+	return nil
+}
+
 // SetFallbackChannel records where to ping a user whose DMs are closed.
 func (s *Store) SetFallbackChannel(ctx context.Context, userID int64, guildID, channelID string) error {
 	const q = `UPDATE users SET fallback_guild_id = $2, fallback_channel_id = $3 WHERE id = $1`

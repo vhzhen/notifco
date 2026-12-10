@@ -67,7 +67,7 @@ Non-goals: registering users in courses, anything touching Quest, waitlist posit
                                │
    ┌───────────────────────────▼──────────────────────────────────────────────────┐
    │ DISCORD (discordgo)                                                          │
-   │  slash cmds: /search · /watch · /unwatch · /unwatchall · /watchlist          │
+   │  slash cmds: /search · /watch · /unwatch · /unwatchall · /watchlist · /term  │
    │  deliver: DM ──(50007 DMs closed)──► fallback channel ping                   │
    └──────────────────────────────────────────────────────────────────────────────┘
                                │
@@ -475,6 +475,9 @@ replaceable: losing it degrades detection for one poll cycle and cannot cause du
 | `/unwatch <code> [section]` | Deactivates one subscription, or all sections of the course when `section` is omitted. |
 | `/unwatchall` | Deactivates every active subscription the caller has, across all terms (exactly what `/watchlist` shows). Takes no options. Pending alerts for removed subscriptions are dropped. |
 | `/watchlist` | Lists the caller's active subscriptions with live seat counts. Ephemeral. |
+| `/term [term]` | Picks the term `/search`, `/watch`, `/unwatch` and autocomplete act on, stored in `users.selected_term` (NULL = default). Accepts `W27`, `Winter 2027`, `1271`, or `default`; autocompletes the published terms. With no option, shows the choice and the published terms. `/watchlist`, `/unwatchall` and alerts are unaffected: they span every term. |
+
+**Published terms.** The API has no such endpoint: `Terms` lists 1970 to five years out, and `Terms/{code}` answers for any code. `ClassSchedules/{term}` is the signal, returning courseIds once a term's schedule is out and 404 before (2026-12-09: F26 2179, W27 2116, S27 404). `internal/terms` takes `Terms/current`, probes the following terms up to the first unpublished one, and re-checks every 6 h, seeding the catalog of any newly published term. The default is the newest published term, or `NOTIFCO_DEFAULT_TERM` while that term is published. A stored pick for a term that has since ended falls back to the default.
 
 Behaviour details:
 

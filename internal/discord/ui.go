@@ -378,6 +378,9 @@ type viewOptions struct {
 	// so the embed admits it. Without this a missing line would read as "this
 	// section has no reserve".
 	NotesUnavailable bool
+	// Term, when set, is carried in the pager buttons so Previous/Next stay on
+	// the term the search ran in even if the user switches with /term.
+	Term string
 }
 
 // searchView renders one course with its sections, paginated.
@@ -431,7 +434,11 @@ func searchViewWith(code, termName string, sections []store.Section, page int, o
 	if !newest.IsZero() {
 		e.Timestamp = newest.UTC().Format(time.RFC3339)
 	}
-	return view{embed: e, components: pagerComponents("s", source.NormalizeCourseCode(code), cur, pages)}
+	key := source.NormalizeCourseCode(code)
+	if opts.Term != "" {
+		key = opts.Term + ":" + key
+	}
+	return view{embed: e, components: pagerComponents("s", key, cur, pages)}
 }
 
 // exampleSection picks a sensible section for the /watch hint: a full one if

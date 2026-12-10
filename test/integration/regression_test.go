@@ -541,3 +541,39 @@ func TestMockServesRealCS341Schedule(t *testing.T) {
 		}
 	}
 }
+
+// TestSelectedTermRoundTrip covers /term's storage: unknown users read as "no
+// pick", a pick persists, and clearing it returns the user to the default.
+func TestSelectedTermRoundTrip(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	if got, err := h.store.SelectedTerm(ctx, "never-seen-user"); err != nil || got != "" {
+		t.Fatalf("unknown user: %q, %v; want empty, nil", got, err)
+	}
+
+	uid, err := h.store.UpsertUser(ctx, "term-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := h.store.SelectedTerm(ctx, "term-user"); got != "" {
+		t.Errorf("new user has a pick: %q", got)
+	}
+	if err := h.store.SetSelectedTerm(ctx, uid, "1271"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := h.store.SelectedTerm(ctx, "term-user"); got != "1271" {
+		t.Errorf("after pick: %q, want 1271", got)
+	}
+	if err := h.store.SetSelectedTerm(ctx, uid, ""); err != nil {
+		t.Fatal(err)
+	}
+	var isNull bool
+	if err := h.store.Pool().QueryRow(ctx,
+		`SELECT selected_term IS NULL FROM users WHERE id = $1`, uid).Scan(&isNull); err != nil {
+		t.Fatal(err)
+	}
+	if !isNull {
+		t.Error("clearing the pick should store NULL, so the user follows the default")
+	}
+}
