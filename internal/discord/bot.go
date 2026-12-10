@@ -669,7 +669,7 @@ func (b *Bot) handleAutocomplete(ctx context.Context, s *discordgo.Session, i *d
 
 	switch {
 	case data.Name == "term":
-		choices = termChoices(b.availableTerms(ctx), b.defaultTerm(), optString(data.Options, "term"))
+		choices = termChoices(b.availableTerms(ctx), optString(data.Options, "term"))
 	case focused == "code":
 		term := b.userTerm(ctx, interactionUserID(i))
 		if hits, err := b.opts.Store.SearchCourses(ctx, string(term), codeVal, 25); err == nil {

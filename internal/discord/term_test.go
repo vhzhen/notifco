@@ -1,7 +1,6 @@
 package discord
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/bwmarrin/discordgo"
@@ -32,26 +31,23 @@ func TestTermCommandRegistered(t *testing.T) {
 }
 
 func TestTermChoices(t *testing.T) {
-	all := termChoices(f26w27, "1271", "")
+	all := termChoices(f26w27, "")
 	if len(all) != 3 {
 		t.Fatalf("want default + 2 terms, got %d", len(all))
 	}
-	if all[0].Value != defaultChoice || !strings.Contains(all[0].Name, "Winter 2027") {
-		t.Errorf("first choice should be the default naming Winter 2027: %+v", all[0])
+	if all[0].Name != "Default" || all[0].Value != defaultChoice {
+		t.Errorf("first choice = %+v, want plain Default", all[0])
 	}
-	// Newest first.
-	if all[1].Value != "1271" || all[2].Value != "1269" {
-		t.Errorf("order = %v, %v", all[1].Value, all[2].Value)
-	}
-	if !strings.Contains(all[1].Name, "default") || !strings.Contains(all[2].Name, "in progress") {
-		t.Errorf("tags missing: %q / %q", all[1].Name, all[2].Name)
+	// Newest first, with no tags after the name.
+	if all[1].Name != "Winter 2027 (W27)" || all[2].Name != "Fall 2026 (F26)" {
+		t.Errorf("choices = %q, %q", all[1].Name, all[2].Name)
 	}
 
-	w := termChoices(f26w27, "1271", "w2")
+	w := termChoices(f26w27, "w2")
 	if len(w) != 1 || w[0].Value != "1271" {
 		t.Errorf("typing w2 should leave only Winter 2027: %+v", w)
 	}
-	if fall := termChoices(f26w27, "1271", "fall"); len(fall) != 1 || fall[0].Value != "1269" {
+	if fall := termChoices(f26w27, "fall"); len(fall) != 1 || fall[0].Value != "1269" {
 		t.Errorf("typing fall: %+v", fall)
 	}
 	// Every choice value must parse back as a term or be the default keyword.
@@ -63,24 +59,17 @@ func TestTermChoices(t *testing.T) {
 	}
 }
 
-func TestTermViews(t *testing.T) {
-	v := termStatusView(f26w27, "1269", "1271").embed
-	if !strings.Contains(v.Title, "Fall 2026") {
+func TestTermView(t *testing.T) {
+	v := termView(f26w27, "1271").embed
+	if v.Title != "Selected Term: Winter 2027" {
 		t.Errorf("title = %q", v.Title)
 	}
-	if !strings.Contains(v.Description, "**`F26` Fall 2026 · in progress** ◀") {
-		t.Errorf("active term not marked:\n%s", v.Description)
+	want := "**Available terms**\n`W27` Winter 2027\n`F26` Fall 2026"
+	if v.Description != want {
+		t.Errorf("description =\n%s\nwant\n%s", v.Description, want)
 	}
-	if !strings.Contains(v.Description, "every term") {
-		t.Error("status should say the watchlist spans every term")
-	}
-	if !strings.Contains(v.Description, "/term W27") {
-		t.Errorf("hint should suggest the other term:\n%s", v.Description)
-	}
-
-	set := termSetView(f26w27, "1271", "1271", true).embed
-	if !strings.Contains(set.Description, "default term, **Winter 2027**") {
-		t.Errorf("reset confirmation:\n%s", set.Description)
+	if v := termView(f26w27, "1269").embed; v.Title != "Selected Term: Fall 2026" {
+		t.Errorf("title = %q", v.Title)
 	}
 }
 

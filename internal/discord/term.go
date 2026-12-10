@@ -35,8 +35,10 @@ func termCommand() *discordgo.ApplicationCommand {
 		Name:        "term",
 		Description: "Pick which term /search and /watch use (your watchlist covers every term)",
 		Options: []*discordgo.ApplicationCommandOption{{
-			Name:         "term",
-			Description:  "e.g. W27 or Fall 2026 (omit to see the current choice)",
+			Name: "term",
+			// Discord rejects an empty option description (1-100 characters),
+			// so this is as close to blank as it allows.
+			Description:  "Optional",
 			Type:         discordgo.ApplicationCommandOptionString,
 			Required:     false,
 			Autocomplete: true,
@@ -101,11 +103,9 @@ func (b *Bot) cmdTerm(
 	input := strings.TrimSpace(optString(data.Options, "term"))
 	discordID := interactionUserID(i)
 	avail := b.availableTerms(ctx)
-	def := b.defaultTerm()
 
 	if input == "" {
-		active := b.userTerm(ctx, discordID)
-		return termStatusView(avail, active, def), nil
+		return termView(avail, b.userTerm(ctx, discordID)), nil
 	}
 
 	if isDefaultKeyword(input) {
@@ -116,19 +116,19 @@ func (b *Bot) cmdTerm(
 		if err := b.opts.Store.SetSelectedTerm(ctx, userID, ""); err != nil {
 			return view{}, err
 		}
-		return termSetView(avail, def, def, true), nil
+		return termView(avail, b.defaultTerm()), nil
 	}
 
 	code, ok := source.ParseTerm(input)
 	if !ok {
 		return noticeView(colorWarn, "I don't recognise that term",
 			fmt.Sprintf("“%s” isn't a term. Try `/term W27` or `/term Fall 2026`.\n\n%s",
-				truncateRunes(input, 40), termList(avail, "", def))), nil
+				truncateRunes(input, 40), termList(avail))), nil
 	}
 	if !b.termAvailable(code) {
 		return noticeView(colorWarn, source.FallbackTermName(code)+" isn't available",
 			fmt.Sprintf("UW hasn't published a schedule for %s, or it has ended.\n\n%s",
-				b.termName(ctx, code), termList(avail, "", def))), nil
+				b.termName(ctx, code), termList(avail))), nil
 	}
 
 	userID, err := b.opts.Store.UpsertUser(ctx, discordID)
@@ -138,24 +138,18 @@ func (b *Bot) cmdTerm(
 	if err := b.opts.Store.SetSelectedTerm(ctx, userID, string(code)); err != nil {
 		return view{}, err
 	}
-	return termSetView(avail, code, def, false), nil
+	return termView(avail, code), nil
 }
 
 // termChoices builds /term autocomplete: the default option, then every
 // published term matching what has been typed, newest first.
-func termChoices(avail []terms.Term, def source.TermCode, typed string) []*discordgo.ApplicationCommandOptionChoice {
+func termChoices(avail []terms.Term, typed string) []*discordgo.ApplicationCommandOptionChoice {
 	q := strings.ToLower(strings.TrimSpace(typed))
 	var out []*discordgo.ApplicationCommandOptionChoice
 
-	defName := string(def)
-	for _, t := range avail {
-		if t.Code == def {
-			defName = t.Name
-		}
-	}
 	if q == "" || strings.HasPrefix(defaultChoice, q) {
 		out = append(out, &discordgo.ApplicationCommandOptionChoice{
-			Name:  truncateRunes("Default: follows the newest term (now "+defName+")", maxChoiceName),
+			Name:  "Default",
 			Value: defaultChoice,
 		})
 	}
@@ -166,7 +160,7 @@ func termChoices(avail []terms.Term, def source.TermCode, typed string) []*disco
 			continue
 		}
 		out = append(out, &discordgo.ApplicationCommandOptionChoice{
-			Name:  truncateRunes(t.Name+" ("+t.Short+")"+termTags(t, def), maxChoiceName),
+			Name:  truncateRunes(t.Name+" ("+t.Short+")", maxChoiceName),
 			Value: string(t.Code),
 		})
 	}
@@ -176,31 +170,13 @@ func termChoices(avail []terms.Term, def source.TermCode, typed string) []*disco
 	return out
 }
 
-func termTags(t terms.Term, def source.TermCode) string {
-	var tags []string
-	if t.Current {
-		tags = append(tags, "in progress")
-	}
-	if t.Code == def {
-		tags = append(tags, "default")
-	}
-	if len(tags) == 0 {
-		return ""
-	}
-	return " · " + strings.Join(tags, " · ")
-}
-
-// termList renders the available terms, newest first, marking the active one.
-func termList(avail []terms.Term, active, def source.TermCode) string {
+// termList renders the available terms, newest first.
+func termList(avail []terms.Term) string {
 	var sb strings.Builder
 	sb.WriteString("**Available terms**\n")
 	for k := len(avail) - 1; k >= 0; k-- {
 		t := avail[k]
-		line := fmt.Sprintf("`%s` %s%s", t.Short, t.Name, termTags(t, def))
-		if t.Code == active {
-			line = "**" + line + "** ◀"
-		}
-		sb.WriteString(line + "\n")
+		fmt.Fprintf(&sb, "`%s` %s\n", t.Short, t.Name)
 	}
 	return strings.TrimRight(sb.String(), "\n")
 }
@@ -214,36 +190,8 @@ func nameOf(avail []terms.Term, code source.TermCode) string {
 	return source.FallbackTermName(code)
 }
 
-const termScopeNote = "Your `/watchlist` always shows every term, and alerts keep coming for all of them."
-
-// termStatusView answers /term with no option.
-func termStatusView(avail []terms.Term, active, def source.TermCode) view {
-	name := nameOf(avail, active)
-	desc := fmt.Sprintf("`/search`, `/watch` and `/unwatch` use **%s**.\n%s\n\n%s\n\n*Switch with `/term %s`, or `/term default` to follow the newest term.*",
-		name, termScopeNote, termList(avail, active, def), exampleOther(avail, active))
-	return noticeView(colorNeutral, "📅 Searching "+name, desc)
-}
-
-// termSetView confirms a /term change.
-func termSetView(avail []terms.Term, active, def source.TermCode, reset bool) view {
-	name := nameOf(avail, active)
-	lead := fmt.Sprintf("`/search`, `/watch` and `/unwatch` now use **%s**.", name)
-	if reset {
-		lead = fmt.Sprintf("Back to the default term, **%s**. It moves on by itself when UW publishes a new term.", name)
-	}
-	return noticeView(colorOpen, "📅 Now searching "+name,
-		lead+"\n"+termScopeNote+"\n\n"+termList(avail, active, def))
-}
-
-// exampleOther picks a term other than the active one for the usage hint.
-func exampleOther(avail []terms.Term, active source.TermCode) string {
-	for k := len(avail) - 1; k >= 0; k-- {
-		if avail[k].Code != active {
-			return avail[k].Short
-		}
-	}
-	if len(avail) > 0 {
-		return avail[0].Short
-	}
-	return "W27"
+// termView is the reply to every successful /term: the term the user is on
+// now (their pick or the default) and the terms they can switch to.
+func termView(avail []terms.Term, active source.TermCode) view {
+	return noticeView(colorNeutral, "Selected Term: "+nameOf(avail, active), termList(avail))
 }
