@@ -45,8 +45,28 @@ const (
 	notesWaitPager = 700 * time.Millisecond
 )
 
+// UpstreamStatus reports whether the UW API is currently failing. Implemented
+// by *source.Health.
+type UpstreamStatus interface {
+	Down() (since time.Time, down bool)
+}
+
+// sampleBanner heads every reply while the bot runs on the mock source, so
+// sample data can never be mistaken for live seat counts.
+const sampleBanner = "🧪 **Sample data, not live.** This bot is running on built-in test data. " +
+	"Seat counts below are not real."
+
 // Options configures the Bot.
 type Options struct {
+	// Health, when set, lets replies say when the UW API is not answering.
+	Health UpstreamStatus
+	// SampleData marks every reply as sample data (the mock source).
+	SampleData bool
+	// MaxCoursesPerUser caps how many distinct courses one user may watch.
+	// Every watched course costs upstream requests from a budget everyone
+	// shares, so one user must not be able to slow alerts for all. 0 = no cap.
+	MaxCoursesPerUser int
+
 	Token   string
 	AppID   string
 	GuildID string // empty = register commands globally
@@ -270,9 +290,61 @@ func (b *Bot) safely(what string, fn func() (view, error)) (v view, err error) {
 	return fn()
 }
 
+// errorView is the reply when a command fails. The error itself is logged, not
+// shown: raw errors can carry internal details (hosts, SQL) that have no place
+// in a public reply.
 func errorView(err error) view {
+	if errors.Is(err, source.ErrUnavailable) {
+		return upstreamDownView()
+	}
 	return noticeView(colorFull, "Something went wrong",
-		"Try again in a moment. If it keeps happening, the UW API may be down.\n\n*"+truncateRunes(err.Error(), 200)+"*")
+		"That didn't work on my end. Try again in a moment.")
+}
+
+// upstreamDownView says plainly that UW's API is not answering.
+func upstreamDownView() view {
+	return noticeView(colorFull, "UW's course API isn't responding",
+		"I couldn't get live seat counts from the University of Waterloo just now, "+
+			"so I can't show this course. Try again in a few minutes.\n\n"+
+			"Anything you're already watching is still being checked and alerts will go out once UW responds again.")
+}
+
+// upstreamWarning is a line explaining that the numbers in a reply may not be
+// live. fetchFailed means this request's own fetch from UW failed; otherwise
+// the warning appears only while the poller sees UW failing. lastObserved is
+// when the shown counts were fetched.
+func (b *Bot) upstreamWarning(fetchFailed bool, lastObserved time.Time) string {
+	var since time.Time
+	down := false
+	if b.opts.Health != nil {
+		since, down = b.opts.Health.Down()
+	}
+	if !fetchFailed && !down {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString("⚠️ **UW's course API isn't responding")
+	if down && !since.IsZero() {
+		fmt.Fprintf(&sb, " (since <t:%d:R>)", since.Unix())
+	}
+	sb.WriteString(".** ")
+	if !lastObserved.IsZero() {
+		fmt.Fprintf(&sb, "These seat counts are from <t:%d:R> and may be out of date. ", lastObserved.Unix())
+	} else {
+		sb.WriteString("Seat counts may be out of date. ")
+	}
+	sb.WriteString("Alerts may be delayed until UW responds again.")
+	return sb.String()
+}
+
+func newestObserved(sections []store.Section) time.Time {
+	var t time.Time
+	for _, s := range sections {
+		if s.ObservedAt.After(t) {
+			t = s.ObservedAt
+		}
+	}
+	return t
 }
 
 func (b *Bot) handleCommand(ctx context.Context, s *discordgo.Session, i *discordgo.InteractionCreate) {
@@ -309,6 +381,9 @@ func (b *Bot) handleCommand(ctx context.Context, s *discordgo.Session, i *discor
 	if err != nil {
 		b.log.Error("command failed", "command", data.Name, "err", err)
 		v = errorView(err)
+	}
+	if b.opts.SampleData {
+		v = withWarning(v, sampleBanner)
 	}
 
 	// Components must be sent as an explicit empty slice to clear them; a nil
@@ -350,7 +425,14 @@ func (b *Bot) handleComponent(ctx context.Context, s *discordgo.Session, i *disc
 			if !found {
 				code, term = key, string(b.userTerm(ctx, interactionUserID(i)))
 			}
-			return b.searchPage(ctx, source.TermCode(term), code, page, notesWaitPager)
+			pv, err := b.searchPage(ctx, source.TermCode(term), code, page, notesWaitPager, false)
+			if err == nil && pv.embed == nil {
+				// The rows are gone (e.g. the term ended); never send an
+				// empty embed, which Discord rejects.
+				pv = noticeView(colorWarn, "Nothing to show",
+					"This course has no sections stored any more. Run `/search` again.")
+			}
+			return pv, err
 		case "w":
 			return b.watchlistPage(ctx, interactionUserID(i), page)
 		default:
@@ -360,6 +442,9 @@ func (b *Bot) handleComponent(ctx context.Context, s *discordgo.Session, i *disc
 	if err != nil {
 		b.log.Error("pager failed", "id", id, "err", err)
 		v = errorView(err)
+	}
+	if b.opts.SampleData {
+		v = withWarning(v, sampleBanner)
 	}
 
 	comps := v.components
@@ -399,18 +484,29 @@ func (b *Bot) cmdSearch(
 	}
 
 	// If the query looks like a full course code, fetch it on demand so search
-	// works even for a course nobody has watched yet.
+	// works even for a course nobody has watched yet, and so the counts shown
+	// are live rather than whatever was stored last.
+	var fetchErr error
 	if _, _, err := source.SplitCourseCode(query); err == nil && b.opts.Ensurer != nil {
 		if _, err := b.opts.Ensurer.EnsureCourse(ctx, term, query); err != nil {
 			b.log.Warn("ensure course failed", "query", query, "err", err)
+			fetchErr = err
 		}
 	}
 
 	code := source.NormalizeCourseCode(query)
-	if v, err := b.searchPage(ctx, term, code, 0, notesWaitSearch); err != nil {
+	if v, err := b.searchPage(ctx, term, code, 0, notesWaitSearch, fetchErr != nil); err != nil {
 		return view{}, err
 	} else if v.embed != nil {
 		return v, nil
+	}
+	// Nothing stored and the live fetch failed: say UW is not answering,
+	// rather than claim the course does not exist.
+	if fetchErr != nil {
+		if errors.Is(fetchErr, source.ErrUnavailable) {
+			return upstreamDownView(), nil
+		}
+		return view{}, fetchErr
 	}
 
 	hits, err := b.opts.Store.SearchCourses(ctx, string(term), query, 10)
@@ -422,13 +518,16 @@ func (b *Bot) cmdSearch(
 			fmt.Sprintf("Nothing matched “%s” for %s.\n\nCheck the code, e.g. `/search MATH 135`, or switch terms with `/term`.",
 				truncateRunes(query, 60), b.termName(ctx, term))), nil
 	}
-	return matchesView(query, b.termName(ctx, term), hits), nil
+	return withWarning(matchesView(query, b.termName(ctx, term), hits),
+		b.upstreamWarning(fetchErr != nil, time.Time{})), nil
 }
 
 // searchPage renders one page of a course's sections. It returns a zero view
 // (nil embed) when the course has no sections, so callers can fall back to a
-// text search. wait bounds how long to wait for reserve notes.
-func (b *Bot) searchPage(ctx context.Context, term source.TermCode, code string, page int, wait time.Duration) (view, error) {
+// text search. wait bounds how long to wait for reserve notes. fetchFailed
+// says this request's live fetch from UW failed, so the stored counts shown
+// are flagged as possibly out of date.
+func (b *Bot) searchPage(ctx context.Context, term source.TermCode, code string, page int, wait time.Duration, fetchFailed bool) (view, error) {
 	code = source.NormalizeCourseCode(code)
 	sections, err := b.opts.Store.SectionsByCourse(ctx, string(term), code)
 	if err != nil {
@@ -437,9 +536,11 @@ func (b *Bot) searchPage(ctx context.Context, term source.TermCode, code string,
 	if len(sections) == 0 {
 		return view{}, nil
 	}
+	warning := b.upstreamWarning(fetchFailed, newestObserved(sections))
 	sections, notesUnavailable := b.attachReserves(ctx, term, code, sections, wait)
-	return searchViewWith(code, b.termName(ctx, term), sections, page,
-		viewOptions{NotesUnavailable: notesUnavailable, Term: string(term)}), nil
+	v := searchViewWith(code, b.termName(ctx, term), sections, page,
+		viewOptions{NotesUnavailable: notesUnavailable, Term: string(term)})
+	return withWarning(v, warning), nil
 }
 
 // attachReserves fills in each section's Reserves from the notes provider.
@@ -488,9 +589,11 @@ func (b *Bot) cmdWatch(
 	term := b.userTerm(ctx, interactionUserID(i))
 
 	// Fetch on demand so a brand-new course can be watched.
+	var fetchErr error
 	if b.opts.Ensurer != nil {
 		if _, err := b.opts.Ensurer.EnsureCourse(ctx, term, code); err != nil {
 			b.log.Warn("ensure course failed", "code", code, "err", err)
+			fetchErr = err
 		}
 	}
 
@@ -501,6 +604,14 @@ func (b *Bot) cmdWatch(
 		return view{}, err
 	}
 	if len(sections) == 0 {
+		// Unknown to us and UW did not answer: we cannot tell whether the
+		// course exists, so say that instead of "no sections".
+		if fetchErr != nil {
+			if errors.Is(fetchErr, source.ErrUnavailable) {
+				return upstreamDownView(), nil
+			}
+			return view{}, fetchErr
+		}
 		return noticeView(colorWarn, "No sections found",
 			fmt.Sprintf("`%s` has no scheduled sections in %s. Switch terms with `/term`.", courseLabel(norm), termName)), nil
 	}
@@ -508,6 +619,18 @@ func (b *Bot) cmdWatch(
 	userID, err := b.opts.Store.UpsertUser(ctx, interactionUserID(i))
 	if err != nil {
 		return view{}, err
+	}
+	if limit := b.opts.MaxCoursesPerUser; limit > 0 {
+		count, watchingThis, err := b.opts.Store.WatchedCourseCount(ctx, userID, string(term), norm)
+		if err != nil {
+			return view{}, err
+		}
+		if !watchingThis && count >= limit {
+			return noticeView(colorWarn, "Watchlist full",
+				fmt.Sprintf("You're watching %s, the most one person can. "+
+					"Remove one with `/unwatch` (see `/watchlist`), then try again.",
+					plural(count, "course"))), nil
+		}
 	}
 	// Remember where to ping if DMs turn out to be closed.
 	if i.GuildID != "" && i.ChannelID != "" {
@@ -543,7 +666,10 @@ func (b *Bot) cmdWatch(
 			already++
 		}
 	}
-	return watchConfirmView(norm, sections[0].CourseTitle, termName, targets, added, already), nil
+	// The watch itself is fine even while UW is down (the poller keeps trying),
+	// but the counts in the confirmation may be stale, so say so.
+	v := watchConfirmView(norm, sections[0].CourseTitle, termName, targets, added, already)
+	return withWarning(v, b.upstreamWarning(fetchErr != nil, newestObserved(sections))), nil
 }
 
 func sectionNames(sections []store.Section) string {
@@ -647,7 +773,15 @@ func (b *Bot) watchlistPage(ctx context.Context, discordUserID string, page int)
 			names[t] = b.termName(ctx, source.TermCode(t))
 		}
 	}
-	return watchlistView(items, names, page), nil
+	v := watchlistView(items, names, page)
+	if len(items) > 0 {
+		secs := make([]store.Section, len(items))
+		for k, it := range items {
+			secs[k] = it.Section
+		}
+		v = withWarning(v, b.upstreamWarning(false, newestObserved(secs)))
+	}
+	return v, nil
 }
 
 // --- autocomplete -----------------------------------------------------------

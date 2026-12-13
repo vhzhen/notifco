@@ -131,7 +131,10 @@ type CourseSource interface {
 
 Implementations: `internal/source/uwapi` (real) and `internal/source/mock` (JSON
 fixtures + a scriptable timeline for tests). Selected by `NOTIFCO_SOURCE=uwapi|mock`;
-defaults to `mock` when `UW_API_KEY` is empty so the repo runs out of the box.
+defaults to `uwapi`, and a missing `UW_API_KEY` is a startup error. The mock is never
+chosen implicitly: it requires `DISCORD_GUILD_ID` (one test server) and labels every
+reply as sample data. When the live API fails, replies say so instead of quietly
+showing stored counts (`source.Health`, `source.ErrUnavailable`).
 
 ### Client behaviour
 
@@ -217,7 +220,7 @@ the job with its next interval. Context cancellation drains cleanly.
 Per target, widen when nothing changes, tighten when it does:
 
 ```
-next = base * 2^min(consecutiveNoChange, 5)        // 60s → 32 min ceiling
+next = base * 2^min(consecutiveNoChange, 5)        // capped by maxInterval (default 4 min)
 if changed            : next = base                // snap back on any movement
 if full && watched    : next = min(next, hotInterval)
 if registrationPeriod : next = next / 2            // near term start
@@ -516,12 +519,13 @@ Config, all env vars, no secrets in the repo:
 ```
 DISCORD_TOKEN           required
 DISCORD_APP_ID          required
-UW_API_KEY              optional — absent ⇒ mock source
-NOTIFCO_SOURCE          uwapi | mock          (default: mock if no key)
+UW_API_KEY              required (startup error if absent)
+NOTIFCO_SOURCE          uwapi | mock          (default: uwapi; mock needs DISCORD_GUILD_ID)
 DATABASE_URL            postgres://...
 REDIS_URL               redis://...
 NOTIFCO_POLL_INTERVAL   60s
 NOTIFCO_HOT_INTERVAL    15s
+NOTIFCO_MAX_INTERVAL    4m
 NOTIFCO_HOT_MAX         50
 NOTIFCO_POLL_WORKERS    4
 NOTIFCO_NOTIFY_WORKERS  8
@@ -532,8 +536,7 @@ METRICS_ADDR            :9090
 
 ### Plugging in the real API key
 
-The one manual step. `UW_API_KEY` is the only thing standing between the mock and live
-data:
+The one manual step. notifco will not start without `UW_API_KEY`:
 
 ```sh
 curl -X POST https://openapi.data.uwaterloo.ca/v3/account/register \

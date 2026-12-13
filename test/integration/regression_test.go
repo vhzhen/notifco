@@ -577,3 +577,40 @@ func TestSelectedTermRoundTrip(t *testing.T) {
 		t.Error("clearing the pick should store NULL, so the user follows the default")
 	}
 }
+
+// TestOnDemandFetchDuringOpeningStillAlerts: /search and /watch fetch a course
+// on demand through EnsureCourse, which records the observation with the
+// differ. When that on-demand fetch is the one that sees a watched section go
+// from full to open, the differ moves on and the next poll sees nothing new.
+// The transition used to be discarded there, so every watcher of the section
+// silently missed the alert.
+func TestOnDemandFetchDuringOpeningStillAlerts(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	h.src.Script("cs808",
+		sections("cs808", 7108, 100, 100), // first fetch: full
+		sections("cs808", 7108, 99, 100),  // a /search lands as the seat opens
+	)
+	if _, err := h.pol.EnsureCourse(ctx, h.term, "cs808"); err != nil {
+		t.Fatal(err)
+	}
+	h.subscribe("user-ondemand", h.sectionID(7108), "chan-ondemand")
+
+	// Someone runs /search at the moment the seat opens, before any poll.
+	if _, err := h.pol.EnsureCourse(ctx, h.term, "cs808"); err != nil {
+		t.Fatal(err)
+	}
+	// The regular poll now sees no change of its own.
+	if err := h.pol.RunOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.notif.DrainOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := len(h.fake.forUser("user-ondemand")); got != 1 {
+		t.Fatalf("watcher received %d alerts, want 1: the opening seen by an "+
+			"on-demand fetch was consumed by the differ and never enqueued", got)
+	}
+}

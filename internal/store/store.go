@@ -553,6 +553,24 @@ FROM upd JOIN sections sec ON sec.id = upd.section_id`
 	return sections, courses, nil
 }
 
+// WatchedCourseCount reports how many distinct courses (per term) a user
+// actively watches, and whether one of them is the given course. The poller's
+// cost scales with distinct watched courses, so this is what a per-user limit
+// counts.
+func (s *Store) WatchedCourseCount(ctx context.Context, userID int64, term, courseCode string) (count int, watchingThis bool, err error) {
+	const q = `
+SELECT COUNT(DISTINCT sec.term_code || ':' || sec.course_code),
+       COALESCE(BOOL_OR(sec.term_code = $2 AND sec.course_code = $3), FALSE)
+FROM subscriptions sub
+JOIN sections sec ON sec.id = sub.section_id
+WHERE sub.user_id = $1 AND sub.active`
+	if err := s.pool.QueryRow(ctx, q, userID, term, source.NormalizeCourseCode(courseCode)).
+		Scan(&count, &watchingThis); err != nil {
+		return 0, false, fmt.Errorf("store: watched course count: %w", err)
+	}
+	return count, watchingThis, nil
+}
+
 // WatchItem is one row of a user's watchlist.
 type WatchItem struct {
 	SubscriptionID int64

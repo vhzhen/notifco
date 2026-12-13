@@ -58,6 +58,10 @@ type Config struct {
 	RateLimit    int // upstream requests per minute
 	MaxInterval  time.Duration
 
+	// MaxCoursesPerUser caps distinct courses one user may watch. Each watched
+	// course costs upstream requests from a shared budget. 0 disables the cap.
+	MaxCoursesPerUser int
+
 	// Notifier
 	NotifyWorkers int
 	Cooldown      time.Duration
@@ -103,7 +107,10 @@ func Load(role string) (*Config, error) {
 	if c.HotInterval, err = envDuration("NOTIFCO_HOT_INTERVAL", 15*time.Second); err != nil {
 		return nil, err
 	}
-	if c.MaxInterval, err = envDuration("NOTIFCO_MAX_INTERVAL", 32*time.Minute); err != nil {
+	// MaxInterval caps how far a quiet watched course's polling widens. Kept
+	// short: a seat that fills and frees again between two polls is never seen,
+	// so a long ceiling silently breaks the "under a minute" promise.
+	if c.MaxInterval, err = envDuration("NOTIFCO_MAX_INTERVAL", 4*time.Minute); err != nil {
 		return nil, err
 	}
 	if c.Cooldown, err = envDuration("NOTIFCO_COOLDOWN", 30*time.Minute); err != nil {
@@ -127,6 +134,9 @@ func Load(role string) (*Config, error) {
 	if c.MaxAttempts, err = envInt("NOTIFCO_MAX_ATTEMPTS", 6); err != nil {
 		return nil, err
 	}
+	if c.MaxCoursesPerUser, err = envInt("NOTIFCO_MAX_COURSES_PER_USER", 25); err != nil {
+		return nil, err
+	}
 	if c.DBMaxConns, err = envInt("NOTIFCO_DB_MAX_CONNS", 16); err != nil {
 		return nil, err
 	}
@@ -141,20 +151,20 @@ func Load(role string) (*Config, error) {
 		c.DefaultTerm = string(t)
 	}
 
-	// Choosing the source: an explicit NOTIFCO_SOURCE wins. Otherwise infer from
-	// whether a key is present, so the repo runs out of the box with no setup.
+	// Choosing the source. Live data is the default and the only thing a real
+	// deployment should ever serve. The mock serves canned sample data that
+	// looks real, so it must be asked for by name: a missing key is an error,
+	// never a silent switch to fake seat counts.
 	if c.Source == "" {
-		if c.UWAPIKey != "" {
-			c.Source = "uwapi"
-		} else {
-			c.Source = "mock"
-		}
+		c.Source = "uwapi"
 	}
 	if c.Source != "uwapi" && c.Source != "mock" {
 		return nil, fmt.Errorf("NOTIFCO_SOURCE must be \"uwapi\" or \"mock\", got %q", c.Source)
 	}
 	if c.Source == "uwapi" && c.UWAPIKey == "" {
-		return nil, errors.New("NOTIFCO_SOURCE=uwapi but UW_API_KEY is empty")
+		return nil, errors.New("UW_API_KEY is required: notifco serves live UW data. " +
+			"Register a key (see .env.sample), or set NOTIFCO_SOURCE=mock to run on " +
+			"built-in sample data for local development")
 	}
 
 	if err := c.validate(role); err != nil {
@@ -172,6 +182,13 @@ func (c *Config) validate(role string) error {
 		if c.DiscordAppID == "" {
 			return errors.New("DISCORD_APP_ID is required to register slash commands")
 		}
+		// Sample data must never reach the public. Globally registered commands
+		// work in every server the bot is in, so the mock is only allowed with
+		// commands scoped to one development server.
+		if c.SourceMock() && c.DiscordGuildID == "" {
+			return errors.New("NOTIFCO_SOURCE=mock serves sample data, not live seat counts, " +
+				"so it requires DISCORD_GUILD_ID (commands registered to your test server only)")
+		}
 	case "poller":
 		// The poller never talks to Discord.
 	default:
@@ -188,6 +205,10 @@ func (c *Config) validate(role string) error {
 		return fmt.Errorf("NOTIFCO_HOT_INTERVAL (%s) must not exceed NOTIFCO_POLL_INTERVAL (%s)",
 			c.HotInterval, c.PollInterval)
 	}
+	if c.MaxInterval < c.PollInterval {
+		return fmt.Errorf("NOTIFCO_MAX_INTERVAL (%s) must not be less than NOTIFCO_POLL_INTERVAL (%s)",
+			c.MaxInterval, c.PollInterval)
+	}
 	if c.RateLimit <= 0 {
 		return errors.New("NOTIFCO_RATE_LIMIT must be positive")
 	}
@@ -196,6 +217,9 @@ func (c *Config) validate(role string) error {
 	}
 	if c.MaxAttempts <= 0 {
 		return errors.New("NOTIFCO_MAX_ATTEMPTS must be positive")
+	}
+	if c.MaxCoursesPerUser < 0 {
+		return errors.New("NOTIFCO_MAX_COURSES_PER_USER must be 0 (no limit) or positive")
 	}
 	return nil
 }

@@ -78,14 +78,23 @@ services:
       DISCORD_TOKEN: ${DISCORD_TOKEN}
       DISCORD_APP_ID: ${DISCORD_APP_ID}
       DISCORD_GUILD_ID: ${DISCORD_GUILD_ID:-}
-      # Leave UW_API_KEY empty to run on fixtures instead of live data.
+      # Required: notifco will not start without a key (it never falls back
+      # to sample data). NOTIFCO_SOURCE=mock is for local development only.
       UW_API_KEY: ${UW_API_KEY:-}
       NOTIFCO_SOURCE: ${NOTIFCO_SOURCE:-}
+      NOTIFCO_SCHEDULE_NOTES: ${NOTIFCO_SCHEDULE_NOTES:-true}
+      NOTIFCO_DEFAULT_TERM: ${NOTIFCO_DEFAULT_TERM:-}
       NOTIFCO_POLL_INTERVAL: ${NOTIFCO_POLL_INTERVAL:-60s}
       NOTIFCO_HOT_INTERVAL: ${NOTIFCO_HOT_INTERVAL:-15s}
+      NOTIFCO_MAX_INTERVAL: ${NOTIFCO_MAX_INTERVAL:-4m}
       NOTIFCO_HOT_MAX: ${NOTIFCO_HOT_MAX:-50}
       NOTIFCO_RATE_LIMIT: ${NOTIFCO_RATE_LIMIT:-120}
+      NOTIFCO_POLL_WORKERS: ${NOTIFCO_POLL_WORKERS:-4}
+      NOTIFCO_MAX_COURSES_PER_USER: ${NOTIFCO_MAX_COURSES_PER_USER:-25}
+      NOTIFCO_NOTIFY_WORKERS: ${NOTIFCO_NOTIFY_WORKERS:-8}
+      NOTIFCO_DB_MAX_CONNS: ${NOTIFCO_DB_MAX_CONNS:-16}
       NOTIFCO_COOLDOWN: ${NOTIFCO_COOLDOWN:-30m}
+      NOTIFCO_MAX_ATTEMPTS: ${NOTIFCO_MAX_ATTEMPTS:-6}
       METRICS_ADDR: ":9090"
       LOG_LEVEL: ${LOG_LEVEL:-info}
     # Metrics on localhost only: it is an unauthenticated endpoint and has no

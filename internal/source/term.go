@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 )
 
@@ -29,6 +30,21 @@ func termParts(term TermCode) (year, season int, ok bool) {
 
 func makeTerm(year, season int) TermCode {
 	return TermCode(fmt.Sprintf("%04d", (year-1900)*10+season))
+}
+
+// TermForDate returns the UW term a date falls in: January to April is
+// Winter, May to August Spring, September to December Fall. Used only when the
+// API cannot be asked (Terms/current), so the bot can still start and tell
+// users UW is down instead of not starting at all.
+func TermForDate(t time.Time) TermCode {
+	season := 9
+	switch m := t.Month(); {
+	case m <= time.April:
+		season = 1
+	case m <= time.August:
+		season = 5
+	}
+	return makeTerm(t.Year(), season)
 }
 
 // ValidTerm reports whether s is a well-formed term code.

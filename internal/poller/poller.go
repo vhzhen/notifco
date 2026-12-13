@@ -15,9 +15,12 @@ package poller
 import (
 	"container/heap"
 	"context"
+	"fmt"
 	"log/slog"
 	"math"
 	"math/rand"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -51,6 +54,11 @@ type job struct {
 	// noChange counts consecutive polls with no enrollment movement. Drives
 	// the adaptive widening.
 	noChange int
+	// sig fingerprints the last observed enrolment of every section, so any
+	// movement at all (not only a full-to-open edge) snaps polling back to the
+	// base interval. A course that is filling up is exactly the one that may
+	// soon have a seat open; it must not be left on a widened interval.
+	sig string
 
 	index int // heap position
 }
@@ -138,7 +146,7 @@ func New(opts Options) *Poller {
 		opts.HotInterval = 15 * time.Second
 	}
 	if opts.MaxInterval <= 0 {
-		opts.MaxInterval = 32 * time.Minute
+		opts.MaxInterval = 4 * time.Minute
 	}
 	if opts.Workers <= 0 {
 		opts.Workers = 4
@@ -370,11 +378,25 @@ func (p *Poller) pollCourse(ctx context.Context, j *job, tier Tier) error {
 	// doing detection first keeps alert latency off the DB write path.
 	transitions, derr := p.opts.Differ.ObserveAll(ctx, states)
 
-	changed := len(transitions) > 0
+	sig := fingerprint(states)
+	changed := len(transitions) > 0 || (j.sig != "" && sig != j.sig)
+	j.sig = sig
 	if err := p.opts.Store.UpsertSections(ctx, states); err != nil {
 		p.log.Warn("upsert sections failed", "course", j.courseCode, "err", err)
 	}
 
+	p.fanOut(ctx, transitions)
+
+	if changed {
+		j.noChange = 0
+	} else {
+		j.noChange++
+	}
+	return derr
+}
+
+// fanOut hands detected transitions to the notifier.
+func (p *Poller) fanOut(ctx context.Context, transitions []differ.Transition) {
 	for _, t := range transitions {
 		if p.opts.Metrics != nil {
 			p.opts.Metrics.TransitionsTotal.Inc()
@@ -389,13 +411,17 @@ func (p *Poller) pollCourse(ctx context.Context, j *job, tier Tier) error {
 			}
 		}
 	}
+}
 
-	if changed {
-		j.noChange = 0
-	} else {
-		j.noChange++
+// fingerprint summarises every section's enrolment and capacity, independent
+// of the order the upstream listed them in.
+func fingerprint(states []source.SectionState) string {
+	parts := make([]string, len(states))
+	for i, s := range states {
+		parts[i] = fmt.Sprintf("%d:%d/%d", s.ClassNumber, s.Enrolled, s.Capacity)
 	}
-	return derr
+	sort.Strings(parts)
+	return strings.Join(parts, ";")
 }
 
 func (p *Poller) mark(tier Tier, result string) {
@@ -486,7 +512,9 @@ func (p *Poller) EnsureCourse(ctx context.Context, term source.TermCode, courseC
 	}
 	states, err := p.opts.Source.CourseSections(ctx, term, subject, catalog)
 	if err != nil {
-		return nil, err
+		// Marked so the bot can tell the user UW is not answering, rather
+		// than quietly showing whatever counts were stored last.
+		return nil, fmt.Errorf("%w: %w", source.ErrUnavailable, err)
 	}
 	if len(states) == 0 {
 		return nil, nil
@@ -500,13 +528,25 @@ func (p *Poller) EnsureCourse(ctx context.Context, term source.TermCode, courseC
 		}
 	}
 
-	// Seed differ state so the first observation is never treated as a
-	// transition for a section that was already open.
-	if _, err := p.opts.Differ.ObserveAll(ctx, states); err != nil {
-		p.log.Warn("seed differ state failed", "course", courseCode, "err", err)
+	// Record the observation with the differ. For a course nobody watches yet
+	// this just seeds state, so the first poll is never mistaken for an opening.
+	//
+	// For a course someone DOES watch, this observation can itself be the
+	// full-to-open edge: a /search that lands between two polls sees the seat
+	// first. The differ has then moved on, so the next poll will not fire
+	// again. The transitions must be fanned out here, or every watcher of that
+	// section silently misses the alert.
+	transitions, derr := p.opts.Differ.ObserveAll(ctx, states)
+	if derr != nil {
+		p.log.Warn("seed differ state failed", "course", courseCode, "err", derr)
 	}
-	if err := p.opts.Store.UpsertSections(ctx, states); err != nil {
-		return nil, err
+	// Upsert before fan-out: enqueueing resolves the section's row id.
+	uerr := p.opts.Store.UpsertSections(ctx, states)
+	// A watched section already has a row, so fan out even if the upsert
+	// failed rather than drop an alert the differ has already consumed.
+	p.fanOut(ctx, transitions)
+	if uerr != nil {
+		return nil, uerr
 	}
 	return states, nil
 }

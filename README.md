@@ -44,7 +44,7 @@ Three things to know:
 
 - **Turn on DMs from server members**, or the alert can't reach you. Server settings → Privacy Settings. If DMs are closed, notifco falls back to mentioning you in the channel without naming the course.
 - **Alerts fire on full → open only.** Watching a section that already has seats stays quiet until it fills and frees again. That's the point: it tells you about *changes*.
-- **Seat counts are a best-effort snapshot.** Quest is authoritative — verify before you rely on it.
+- **Seat counts are a best-effort snapshot.** Quest is authoritative — verify before you rely on it. If UW's API stops answering, replies say so and show when the counts were last updated, rather than passing off old numbers as live.
 
 No account, no signup. Replies are private to you.
 
@@ -58,7 +58,7 @@ notifco targets **under 60 seconds**.
 ## How it works
 
 ```
-UW Open Data API v3  ──poll only watched courses, adaptive 15–60s──┐
+UW Open Data API v3  ──poll only watched courses, adaptive 15s–4m──┐
                                                                    ▼
                         differ: fires on full→open edge, Redis CAS (atomic)
                                                                    │
@@ -97,9 +97,12 @@ Environment variables only — see [.env.sample](./.env.sample) for the full lis
 | `DISCORD_TOKEN` | — | required |
 | `DISCORD_APP_ID` | — | required |
 | `DISCORD_GUILD_ID` | — | set for instant command registration while developing |
-| `UW_API_KEY` | — | empty ⇒ fixtures instead of live data |
-| `NOTIFCO_POLL_INTERVAL` | `60s` | bounds detection lag |
+| `UW_API_KEY` | — | required. notifco refuses to start without it; it never falls back to sample data |
+| `NOTIFCO_SOURCE` | `uwapi` | `mock` runs on built-in sample data for local development. It requires `DISCORD_GUILD_ID` and labels every reply as sample data |
+| `NOTIFCO_POLL_INTERVAL` | `60s` | bounds detection lag. Courses with a full watched section poll every `NOTIFCO_HOT_INTERVAL` (15s) |
+| `NOTIFCO_MAX_INTERVAL` | `4m` | how far polling of a quiet watched course may widen; any enrolment change snaps it back |
 | `NOTIFCO_RATE_LIMIT` | `120` | upstream req/min. UW documents 120; ~266/min measured sustained with no throttling. Raise it to watch more courses — the client halves its own rate on a 429 and recovers, so it self-corrects |
+| `NOTIFCO_MAX_COURSES_PER_USER` | `25` | most distinct courses one person can watch, so nobody can use up the shared request budget. `0` disables it |
 | `NOTIFCO_COOLDOWN` | `30m` | suppresses repeat alerts on a flapping section |
 | `NOTIFCO_SCHEDULE_NOTES` | `true` | show `Reserve:` notes, read from UW's public schedule page (a second source, see [Data and privacy](#data-and-privacy)). `false` disables it |
 

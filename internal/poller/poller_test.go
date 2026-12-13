@@ -4,6 +4,8 @@ import (
 	"container/heap"
 	"testing"
 	"time"
+
+	"github.com/vhzhen/notifco/internal/source"
 )
 
 func newTestPoller() *Poller {
@@ -79,6 +81,29 @@ func TestIntervalIsJittered(t *testing.T) {
 	if len(seen) < 10 {
 		t.Errorf("only %d distinct intervals in 100 draws; jitter looks broken "+
 			"(without it every course realigns into a synchronised burst)", len(seen))
+	}
+}
+
+// TestFingerprintSeesAnyMovement: any change in enrolment or capacity must
+// change the fingerprint (that is what snaps a widened course back to the base
+// interval), while a mere reordering of the upstream list must not.
+func TestFingerprintSeesAnyMovement(t *testing.T) {
+	a := source.SectionState{ClassNumber: 1, Enrolled: 50, Capacity: 100}
+	b := source.SectionState{ClassNumber: 2, Enrolled: 99, Capacity: 100}
+	base := fingerprint([]source.SectionState{a, b})
+
+	if got := fingerprint([]source.SectionState{b, a}); got != base {
+		t.Errorf("reordering changed the fingerprint: %q vs %q", got, base)
+	}
+	moved := b
+	moved.Enrolled = 100
+	if fingerprint([]source.SectionState{a, moved}) == base {
+		t.Error("an enrolment change must change the fingerprint")
+	}
+	grown := a
+	grown.Capacity = 120
+	if fingerprint([]source.SectionState{grown, b}) == base {
+		t.Error("a capacity change must change the fingerprint")
 	}
 }
 

@@ -88,8 +88,8 @@ Set at minimum:
 DISCORD_TOKEN=...          # Discord Developer Portal -> Bot -> Reset Token
 DISCORD_APP_ID=...         # Developer Portal -> General Information -> Application ID
 POSTGRES_PASSWORD=...      # anything long and random
-UW_API_KEY=...             # optional; empty means fixtures instead of live data
-NOTIFCO_SOURCE=uwapi       # omit to auto-detect from UW_API_KEY
+UW_API_KEY=...             # required; notifco will not start without it
+NOTIFCO_SOURCE=uwapi       # the default; never use mock on a public bot
 ```
 
 Then:
@@ -210,7 +210,8 @@ Keep `.env` out of git — it is already in `.gitignore`.
 |---|---|
 | `redis ping` fails from the app container | Oracle iptables; apply the `docker0` ACCEPT rule in step 2 |
 | Slash commands never appear | Global commands take up to an hour. Set `DISCORD_GUILD_ID` for instant registration while testing |
-| `NOTIFCO_SOURCE=uwapi but UW_API_KEY is empty` | Set the key, or unset `NOTIFCO_SOURCE` to fall back to fixtures |
+| `UW_API_KEY is required` | Set the key. notifco never falls back to sample data |
+| Replies say "UW's course API isn't responding" | The UW Open Data API is down or rejecting the key. Check `docker compose logs notifco` for the status code; 401 means re-register the key |
 | Bot online but no alerts | Alerts fire only on a full → open edge. An already-open section never notifies until it fills and frees again |
 | 401 from the UW API | Key wrong or revoked; re-register per the README |
 | Instance disappeared | Oracle reclaims idle free instances. This is the tradeoff for $0 |

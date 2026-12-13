@@ -145,22 +145,31 @@ func (r *Resolver) describe(ctx context.Context, code source.TermCode, current b
 	return Term{Code: code, Name: name, Short: source.ShortTermName(code), Current: current}
 }
 
+// retryAfterFailure is how soon Run tries again after a failed refresh. Much
+// shorter than the normal interval: a failure at boot leaves the picker empty
+// until a refresh succeeds.
+const retryAfterFailure = time.Minute
+
 // Run refreshes every interval until ctx ends, calling onAdded for each term
-// that becomes published.
+// that becomes published. After a failed refresh it retries sooner.
 func (r *Resolver) Run(ctx context.Context, every time.Duration, onAdded func(context.Context, source.TermCode)) {
-	tk := time.NewTicker(every)
-	defer tk.Stop()
+	wait := every
+	if len(r.Available()) == 0 && retryAfterFailure < every {
+		wait = retryAfterFailure
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-tk.C:
+		case <-time.After(wait):
 		}
 		added, err := r.Refresh(ctx)
 		if err != nil {
 			r.log.Warn("term refresh failed", "err", err)
+			wait = min(retryAfterFailure, every)
 			continue
 		}
+		wait = every
 		if onAdded != nil {
 			for _, t := range added {
 				onAdded(ctx, t)

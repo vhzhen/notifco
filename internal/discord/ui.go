@@ -533,7 +533,18 @@ func matchesView(query, termName string, hits []store.CourseHit) view {
 	}}
 }
 
-// noticeView is a single-embed message for confirmations and errors.
+// withWarning puts a warning line at the top of a view's embed. Empty warnings
+// and empty views are returned unchanged. The embed is copied, never mutated.
+func withWarning(v view, warning string) view {
+	if warning == "" || v.embed == nil {
+		return v
+	}
+	e := *v.embed
+	e.Description = truncateRunes(warning+"\n\n"+e.Description, maxEmbedDesc)
+	v.embed = &e
+	return v
+}
+
 // unwatchAllView confirms /unwatchall, given how many sections and distinct
 // courses were removed.
 func unwatchAllView(sections, courses int64) view {
@@ -545,6 +556,7 @@ func unwatchAllView(sections, courses int64) view {
 			plural(int(sections), "section"), plural(int(courses), "course")))
 }
 
+// noticeView is a single-embed message for confirmations and errors.
 func noticeView(color int, title, desc string) view {
 	return view{embed: &discordgo.MessageEmbed{
 		Title:       truncateRunes(title, maxEmbedTitle),
@@ -593,7 +605,7 @@ func alertEmbed(d store.Delivery, termName string) *discordgo.MessageEmbed {
 	}
 	enroll := "Enroll on Quest now"
 	if d.ClassNumber > 0 {
-		enroll = fmt.Sprintf("Enroll on Quest using course code: **%d**", d.ClassNumber)
+		enroll = fmt.Sprintf("Enroll on Quest with class number **%d**", d.ClassNumber)
 	}
 	return &discordgo.MessageEmbed{
 		Title:       courseHeaderPrefixed("🔔 ", d.CourseCode, d.CourseTitle, termName),

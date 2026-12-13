@@ -483,7 +483,7 @@ func TestAlertEmbedContent(t *testing.T) {
 		Capacity: 100, Enrolled: 99, SeatsOpen: 1, DetectedAt: time.Unix(1_790_000_000, 0),
 	}
 	e := alertEmbed(d, "Fall 2026")
-	if want := "Enroll on Quest using course code: **7105**"; !strings.Contains(e.Description, want) {
+	if want := "Enroll on Quest with class number **7105**"; !strings.Contains(e.Description, want) {
 		t.Errorf("description should contain %q: %q", want, e.Description)
 	}
 	if want := "🔔 MATH 135 - Algebra for Honours Mathematics [Fall 2026]"; e.Title != want {

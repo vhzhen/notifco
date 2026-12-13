@@ -6,16 +6,34 @@ import (
 	"time"
 )
 
-func TestLoadDefaultsToMockWithoutKey(t *testing.T) {
+// TestLoadNeverFallsBackToMock: a missing key must be a startup error, never a
+// silent switch to sample data that looks like live seat counts.
+func TestLoadNeverFallsBackToMock(t *testing.T) {
 	t.Setenv("UW_API_KEY", "")
 	t.Setenv("NOTIFCO_SOURCE", "")
 
-	c, err := Load("poller")
-	if err != nil {
-		t.Fatalf("Load: %v", err)
+	_, err := Load("poller")
+	if err == nil {
+		t.Fatal("Load with no UW_API_KEY should fail, not fall back to sample data")
 	}
-	if !c.SourceMock() {
-		t.Errorf("Source = %q, want mock when no API key is set", c.Source)
+	if !strings.Contains(err.Error(), "UW_API_KEY") {
+		t.Errorf("error should name UW_API_KEY, got %v", err)
+	}
+}
+
+// TestMockBotNeedsGuild: the mock may only serve one development server, so
+// sample data can never be registered as global commands.
+func TestMockBotNeedsGuild(t *testing.T) {
+	t.Setenv("NOTIFCO_SOURCE", "mock")
+	t.Setenv("DISCORD_TOKEN", "tok")
+	t.Setenv("DISCORD_APP_ID", "app")
+	t.Setenv("DISCORD_GUILD_ID", "")
+	if _, err := Load("all"); err == nil {
+		t.Fatal("mock source with global commands should be rejected")
+	}
+	t.Setenv("DISCORD_GUILD_ID", "123")
+	if _, err := Load("all"); err != nil {
+		t.Fatalf("mock source scoped to one guild should load: %v", err)
 	}
 }
 
@@ -50,6 +68,7 @@ func TestLoadRejectsUnknownSource(t *testing.T) {
 
 func TestBotRoleRequiresDiscordCredentials(t *testing.T) {
 	t.Setenv("NOTIFCO_SOURCE", "mock")
+	t.Setenv("DISCORD_GUILD_ID", "123")
 	t.Setenv("DISCORD_TOKEN", "")
 	t.Setenv("DISCORD_APP_ID", "")
 
@@ -203,7 +222,7 @@ func TestScheduleNotesRejectsGarbage(t *testing.T) {
 
 func TestDefaultTerm(t *testing.T) {
 	t.Setenv("UW_API_KEY", "")
-	t.Setenv("NOTIFCO_SOURCE", "")
+	t.Setenv("NOTIFCO_SOURCE", "mock")
 
 	t.Setenv("NOTIFCO_DEFAULT_TERM", "")
 	c, err := Load("poller")

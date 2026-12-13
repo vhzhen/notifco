@@ -122,14 +122,25 @@ func run(role string) error {
 
 	m := metrics.New()
 
-	src, err := buildSource(cfg, log, m)
+	rawSrc, err := buildSource(cfg, log, m)
 	if err != nil {
 		return err
 	}
+	// Every data call is recorded, so replies can say when UW is not answering.
+	health := &source.Health{}
+	var src source.CourseSource = source.NewMonitored(rawSrc, health)
 
+	// A UW outage at boot must not keep the bot offline: users would only see
+	// "the application did not respond". Start on the term implied by today's
+	// date and let every reply say the API is down until it recovers.
 	term, err := src.CurrentTerm(ctx)
 	if err != nil {
-		return fmt.Errorf("resolve current term: %w", err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		term = source.TermForDate(time.Now())
+		log.Error("UW API not responding at startup; starting anyway on the term for today's date",
+			"term", term, "err", err)
 	}
 	log.Info("notifco starting",
 		"role", role, "term", term, "config", cfg.Redacted())
@@ -196,20 +207,26 @@ func run(role string) error {
 			Pinned: source.TermCode(cfg.DefaultTerm),
 			Logger: log,
 		})
+		// On failure the resolver stays empty, the bot falls back to `term`,
+		// and termRes.Run keeps retrying every minute.
 		if _, err := termRes.Refresh(ctx); err != nil {
-			return fmt.Errorf("resolve published terms: %w", err)
+			log.Error("could not resolve published terms; will retry", "err", err)
 		}
 		bot, err = discord.New(discord.Options{
-			Token:   cfg.DiscordToken,
-			AppID:   cfg.DiscordAppID,
-			GuildID: cfg.DiscordGuildID,
-			Store:   st,
-			Ensurer: pol,
-			Namer:   src,
-			Notes:   notes,
-			Logger:  log,
-			Term:    term,
-			Terms:   termRes,
+			Token:      cfg.DiscordToken,
+			AppID:      cfg.DiscordAppID,
+			GuildID:    cfg.DiscordGuildID,
+			Store:      st,
+			Ensurer:    pol,
+			Namer:      src,
+			Notes:      notes,
+			Logger:     log,
+			Term:       term,
+			Terms:      termRes,
+			Health:     health,
+			SampleData: cfg.SourceMock(),
+
+			MaxCoursesPerUser: cfg.MaxCoursesPerUser,
 		})
 		if err != nil {
 			return err
@@ -307,7 +324,8 @@ func run(role string) error {
 
 func buildSource(cfg *config.Config, log *slog.Logger, m *metrics.Metrics) (source.CourseSource, error) {
 	if cfg.SourceMock() {
-		log.Warn("using MOCK course source: no UW_API_KEY set, data is fixtures not live")
+		log.Warn("using MOCK course source (NOTIFCO_SOURCE=mock): sample data, NOT live seat counts; " +
+			"every reply is labelled as sample data")
 		return mock.New()
 	}
 	return uwapi.New(uwapi.Options{
