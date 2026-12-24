@@ -47,22 +47,36 @@ func TestHelpCommandRegistered(t *testing.T) {
 }
 
 func TestHelpView(t *testing.T) {
-	const want = "```text\n" +
-		"/search MATH 135            show sections and seat counts\n" +
-		"/watch MATH 135 LEC 002     alert me when this section opens\n" +
-		"/watchlist                  show everything I am watching\n" +
-		"/unwatch MATH 135           stop watching a course\n" +
-		"/unwatchall                 stop watching everything\n" +
-		"/term W27                   choose a different term\n" +
-		"/help                       show this command list\n" +
-		"```"
-
 	e := helpView().embed
-	if e.Title != "Commands" {
-		t.Errorf("title = %q, want Commands", e.Title)
+	if e.Title != "notifco Help" {
+		t.Errorf("title = %q, want notifco Help", e.Title)
 	}
-	if e.Description != want {
-		t.Errorf("description =\n%s\nwant\n%s", e.Description, want)
+	if e.Description != "Search UW courses and get notified when a full section opens." {
+		t.Errorf("description = %q", e.Description)
+	}
+	if e.Color != colorNeutral {
+		t.Errorf("color = %#x, want %#x", e.Color, colorNeutral)
+	}
+
+	wantFields := []struct{ name, value string }{
+		{"Find courses", "`/search MATH 135`\nShow sections and seat counts.\n\n`/term W27`\nChoose a different term."},
+		{"Get seat alerts", "`/watch MATH 135 LEC 002`\nAlert me when this section opens."},
+		{"Manage watches", "`/watchlist`\nShow everything I am watching.\n\n`/unwatch MATH 135`\nStop watching a course.\n\n`/unwatchall`\nStop watching everything."},
+		{"Other", "`/help`\nShow this command list."},
+	}
+	if len(e.Fields) != len(wantFields) {
+		t.Fatalf("got %d fields, want %d", len(e.Fields), len(wantFields))
+	}
+	for i, want := range wantFields {
+		if e.Fields[i].Name != want.name || e.Fields[i].Value != want.value {
+			t.Errorf("field %d = %+v, want name %q value %q", i, e.Fields[i], want.name, want.value)
+		}
+		if len(e.Fields[i].Name) > 256 || len(e.Fields[i].Value) > 1024 {
+			t.Errorf("field %d exceeds Discord limits: %+v", i, e.Fields[i])
+		}
+	}
+	if e.Footer == nil || e.Footer.Text != "Command replies are private to you." {
+		t.Errorf("footer = %+v", e.Footer)
 	}
 }
 

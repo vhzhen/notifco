@@ -556,18 +556,35 @@ func unwatchAllView(sections, courses int64) view {
 			plural(int(sections), "section"), plural(int(courses), "course")))
 }
 
-// helpView lists the commands a student is most likely to need.
+// helpView lists every command in a conventional, grouped Discord help embed.
 func helpView() view {
-	const description = "```text\n" +
-		"/search MATH 135            show sections and seat counts\n" +
-		"/watch MATH 135 LEC 002     alert me when this section opens\n" +
-		"/watchlist                  show everything I am watching\n" +
-		"/unwatch MATH 135           stop watching a course\n" +
-		"/unwatchall                 stop watching everything\n" +
-		"/term W27                   choose a different term\n" +
-		"/help                       show this command list\n" +
-		"```"
-	return noticeView(colorNeutral, "Commands", description)
+	return view{embed: &discordgo.MessageEmbed{
+		Title:       "notifco Help",
+		Description: "Search UW courses and get notified when a full section opens.",
+		Color:       colorNeutral,
+		Fields: []*discordgo.MessageEmbedField{
+			{
+				Name: "Find courses",
+				Value: "`/search MATH 135`\nShow sections and seat counts.\n\n" +
+					"`/term W27`\nChoose a different term.",
+			},
+			{
+				Name:  "Get seat alerts",
+				Value: "`/watch MATH 135 LEC 002`\nAlert me when this section opens.",
+			},
+			{
+				Name: "Manage watches",
+				Value: "`/watchlist`\nShow everything I am watching.\n\n" +
+					"`/unwatch MATH 135`\nStop watching a course.\n\n" +
+					"`/unwatchall`\nStop watching everything.",
+			},
+			{
+				Name:  "Other",
+				Value: "`/help`\nShow this command list.",
+			},
+		},
+		Footer: &discordgo.MessageEmbedFooter{Text: "Command replies are private to you."},
+	}}
 }
 
 // noticeView is a single-embed message for confirmations and errors.
