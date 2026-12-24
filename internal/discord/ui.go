@@ -559,7 +559,7 @@ func unwatchAllView(sections, courses int64) view {
 // helpView lists every command in a conventional, grouped Discord help embed.
 func helpView() view {
 	return view{embed: &discordgo.MessageEmbed{
-		Title:       "notifco Help",
+		Title:       "Help",
 		Description: "Search UW courses and get notified when a full section opens.",
 		Color:       colorNeutral,
 		Fields: []*discordgo.MessageEmbedField{

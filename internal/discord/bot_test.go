@@ -48,8 +48,8 @@ func TestHelpCommandRegistered(t *testing.T) {
 
 func TestHelpView(t *testing.T) {
 	e := helpView().embed
-	if e.Title != "notifco Help" {
-		t.Errorf("title = %q, want notifco Help", e.Title)
+	if e.Title != "Help" {
+		t.Errorf("title = %q, want Help", e.Title)
 	}
 	if e.Description != "Search UW courses and get notified when a full section opens." {
 		t.Errorf("description = %q", e.Description)
