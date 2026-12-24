@@ -23,6 +23,7 @@ A Discord bot that tells you when a full University of Waterloo course section g
 /unwatch MATH 135           stop watching a course
 /unwatchall                 stop watching everything
 /term W27                   choose a different term
+/help                       show this command list
 ```
 
 No separate account or signup is needed. Command replies are private to you.

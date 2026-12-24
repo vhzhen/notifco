@@ -30,6 +30,42 @@ func TestUnwatchAllCommandRegistered(t *testing.T) {
 	}
 }
 
+func TestHelpCommandRegistered(t *testing.T) {
+	for _, c := range commands() {
+		if c.Name != "help" {
+			continue
+		}
+		if len(c.Options) != 0 {
+			t.Errorf("/help should take no options, has %d", len(c.Options))
+		}
+		if c.Description == "" || len(c.Description) > 100 {
+			t.Errorf("/help description empty or over Discord's 100-character limit: %q", c.Description)
+		}
+		return
+	}
+	t.Fatal("no help command registered")
+}
+
+func TestHelpView(t *testing.T) {
+	const want = "```text\n" +
+		"/search MATH 135            show sections and seat counts\n" +
+		"/watch MATH 135 LEC 002     alert me when this section opens\n" +
+		"/watchlist                  show everything I am watching\n" +
+		"/unwatch MATH 135           stop watching a course\n" +
+		"/unwatchall                 stop watching everything\n" +
+		"/term W27                   choose a different term\n" +
+		"/help                       show this command list\n" +
+		"```"
+
+	e := helpView().embed
+	if e.Title != "Commands" {
+		t.Errorf("title = %q, want Commands", e.Title)
+	}
+	if e.Description != want {
+		t.Errorf("description =\n%s\nwant\n%s", e.Description, want)
+	}
+}
+
 func TestUnwatchAllView(t *testing.T) {
 	if e := unwatchAllView(0, 0).embed; !strings.Contains(e.Description, "weren't watching anything") {
 		t.Errorf("empty result not explained: %+v", e)

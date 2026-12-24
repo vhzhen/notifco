@@ -556,6 +556,20 @@ func unwatchAllView(sections, courses int64) view {
 			plural(int(sections), "section"), plural(int(courses), "course")))
 }
 
+// helpView lists the commands a student is most likely to need.
+func helpView() view {
+	const description = "```text\n" +
+		"/search MATH 135            show sections and seat counts\n" +
+		"/watch MATH 135 LEC 002     alert me when this section opens\n" +
+		"/watchlist                  show everything I am watching\n" +
+		"/unwatch MATH 135           stop watching a course\n" +
+		"/unwatchall                 stop watching everything\n" +
+		"/term W27                   choose a different term\n" +
+		"/help                       show this command list\n" +
+		"```"
+	return noticeView(colorNeutral, "Commands", description)
+}
+
 // noticeView is a single-embed message for confirmations and errors.
 func noticeView(color int, title, desc string) view {
 	return view{embed: &discordgo.MessageEmbed{

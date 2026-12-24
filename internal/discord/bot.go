@@ -187,6 +187,10 @@ func commands() []*discordgo.ApplicationCommand {
 			Name:        "watchlist",
 			Description: "Show the sections you are watching",
 		},
+		{
+			Name:        "help",
+			Description: "Show command examples and descriptions",
+		},
 		termCommand(),
 	}
 }
@@ -372,6 +376,8 @@ func (b *Bot) handleCommand(ctx context.Context, s *discordgo.Session, i *discor
 			return b.cmdUnwatchAll(ctx, i)
 		case "watchlist":
 			return b.cmdWatchlist(ctx, i)
+		case "help":
+			return helpView(), nil
 		case "term":
 			return b.cmdTerm(ctx, i, data)
 		default:
