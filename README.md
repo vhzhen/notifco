@@ -7,6 +7,10 @@ A Discord bot that tells you when a full University of Waterloo course section g
 [![CI](https://github.com/vhzhen/notifco/actions/workflows/ci.yml/badge.svg)](https://github.com/vhzhen/notifco/actions/workflows/ci.yml)
 [![MIT](https://img.shields.io/badge/license-MIT-blue)](./LICENSE)
 
+<p align="center">
+  <img src="./docs/images/course-search.png" alt="notifco showing UW course sections, seat counts, class numbers, meeting times, and reserve information in Discord" width="700">
+</p>
+
 ## Get started
 
 1. **[Add notifco to a Discord server](https://discord.com/oauth2/authorize?client_id=1558968102463471638&scope=bot+applications.commands&permissions=3072)**, or **[open its profile](https://discord.com/users/1558968102463471638)** and click **Message**. The Message button appears when you share a server with notifco.
